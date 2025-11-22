@@ -1,4 +1,4 @@
-FROM python:3.15-slim
+FROM python:3.14-slim
 
 # 作業ディレクトリを設定
 WORKDIR /app
