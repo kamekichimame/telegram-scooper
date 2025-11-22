@@ -240,7 +240,7 @@ async def send_completion_notification(client, messages, count, completed_files,
     num_failed = len(failed_files)
     num_skipped = len(skipped_files)
     if num_failed == 0 and num_skipped == 0:
-        process_result = f"Download completed ({count}/{total_media})"
+        process_result = f"Completed ({count}/{total_media})"
         emoji = "✅"
     elif num_failed == 0 and num_skipped > 0:
         process_result = f"Partially skipped ({count}/{total_media})"
@@ -249,7 +249,7 @@ async def send_completion_notification(client, messages, count, completed_files,
         process_result = f"Partially failed ({count}/{total_media})"
         emoji = "⚠️"
     else:
-        process_result = f"Download failed ({num_failed}/{total_media})"
+        process_result = f"Failed ({num_failed}/{total_media})"
         emoji = "❌"
     
     notify_text = f"[{SYSTEM_NAME}]\n{emoji} {process_result}"
@@ -298,20 +298,21 @@ async def main():
         message = event.message
         print(f"Message received (id: {message.id})")  # 新規メッセージログ
         if message.media and isinstance(message.media, (MessageMediaPhoto, MessageMediaDocument)):
-            downloaded, error = await download_single_media(client, message)
-            if downloaded:
+            downloaded, error, status = await download_single_media(client, message)
+            if status == "success" or status == "skipped":
                 count = 1
-                file_list = [downloaded]
-                errors = []
+                completed_files = [downloaded] if status == "success" else [downloaded]
+                skipped_files = [downloaded] if status == "skipped" else []
+                failed_files = []
                 successful_messages = [message]
                 total_media = 1
-                await send_completion_notification(client, [message], 1, [downloaded], [], [], [message], 1)  # completed, skipped, failed, successful_messages, total
+                await send_completion_notification(client, [message], count, completed_files, skipped_files, failed_files, successful_messages, total_media)
                 await delete_successful_messages(client, successful_messages)  # 削除
-            elif error:
+            elif status == "failed":
                 # 単一失敗時も通知（エラーのみ）、削除なし
-                errors = [error]
+                failed_files = [error]
                 total_media = 1
-                await send_completion_notification(client, [message], 0, [], [], [error], [], 1)
+                await send_completion_notification(client, [message], 0, [], [], failed_files, [], total_media)
     
     # album（複数メディア/ファイル）ハンドラ
     @client.on(events.Album(chats=chat_id))
