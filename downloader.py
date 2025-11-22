@@ -5,6 +5,7 @@ from datetime import datetime
 import time
 import asyncio
 import mimetypes  # 拡張子推定用
+from pathlib import Path
 from dotenv import load_dotenv
 
 # .env読み込み
@@ -16,6 +17,7 @@ api_hash = os.getenv('API_HASH')
 phone = os.getenv('PHONE')
 chat_id = os.getenv('CHAT_ID', 'me')  # デフォルト 'me (Saved Messages)'
 download_dir = './downloads'  # ダウンロードフォルダ
+session_path = Path('./session')
 PROGRESS_LOG_INTERVAL = 60  # 進捗ログの表示間隔（秒）
 SYSTEM_NAME = "ADM System"  # メッセージ冒頭のシステム名（変更可能）
 #SYSTEM_NAME = "ᴬᴰᴹ ˢʸˢᵗᵉᵐ"
@@ -285,7 +287,7 @@ async def delete_successful_messages(client, successful_messages):
             print(f"Failed to delete message {msg.id}: {e}")
 
 async def main():
-    client = TelegramClient('session', api_id, api_hash)
+    client = TelegramClient(session_path, api_id, api_hash)
     await client.start(phone=phone)  # 初回認証
     
     print("Monitoring Saved Messages for new media... (Press Ctrl+C to stop)")
