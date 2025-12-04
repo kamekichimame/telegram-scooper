@@ -167,6 +167,21 @@ async def progress_hook(current, total, file_name):
         del progress_data[file_name]
 
 
+def detect_url_message(message):
+    if message:
+        # プライベート: https://t.me/c/\d+/\d+
+        private_match = re.match(r'https://t\.me/c/(\d+)/(\d+)', message.text)
+        # 公開: https://t.me/[\w+]+/\d+
+        public_match = re.match(r'https://t\.me/([\w]+)/(\d+)', message.text)
+
+        if private_match or public_match:
+            return (private_match, public_match)
+        else:
+            return False
+    else:
+        return False
+
+
 async def handle_url_message(client, message, channel_id, msg_id, is_public=False):
     """URLメッセージからチャンネルメッセージを取得しメディアをダウンロード（公開/プライベート対応）"""
     url_text = message.text or message.message  # 送信されたURLテキストを保持
@@ -413,39 +428,41 @@ async def main():
     @client.on(events.NewMessage(chats=chat_id, func=lambda e: e.grouped_id is None))
     async def single_handler(event):
         message = event.message
-        print(f"Message received (id: {message.id})") # 新規メッセージログ
+
+        if message.media:
+            if isinstance(message.media, (MessageMediaPhoto, MessageMediaDocument)):
+                print(f"Message received (id: {message.id}) - Single media detected")
+                await process_message_media(client, [message])
+            # 拡張: 他のドキュメントメディアも含む場合（例: 一般ファイル）
+            elif isinstance(message.media, MessageMediaDocument) and message.document:  # 一般ドキュメント対応
+                print(f"Message received (id: {message.id}) - Single document detected")
+                await process_message_media(client, [message])
         
         # URLチェック（チャンネルURL形式）
-        if message.text:
-            # プライベート: https://t.me/c/\d+/\d+
-            private_match = re.match(r'https://t\.me/c/(\d+)/(\d+)', message.text)
-            # 公開: https://t.me/[\w+]+/\d+
-            public_match = re.match(r'https://t\.me/([\w]+)/(\d+)', message.text)
+        elif message.text and detect_url_message(message):
+            private_match, public_match = detect_url_message(message)
             
             if private_match:
+                print(f"Message received (id: {message.id}) - Private channel URL detected")
                 channel_id_str, msg_id_str = private_match.groups()
                 channel_id = int(channel_id_str)
                 msg_id = int(msg_id_str)
                 is_public = False
             elif public_match:
+                print(f"Message received (id: {message.id}) - Public channel URL detected")
                 username, msg_id_str = public_match.groups()
                 msg_id = int(msg_id_str)
                 # usernameを一時IDとして扱う（実際のダウンロード時はget_entityでエンティティ取得）
                 channel_id = username  # 文字列としてprefixに使用
                 is_public = True
-            else:
-                return  # 無効URL
             
             # handle_url_message呼び出し（公開/プライベート共通）
             if private_match or public_match:
                 await handle_url_message(client, message, channel_id, msg_id, is_public)
                 return  # URL処理後、終了（メディアチェックスキップ）
-        
-        # メディアチェック
-        if message.media and isinstance(message.media, (MessageMediaPhoto, MessageMediaDocument)):
-            await process_message_media(client, [message])
+
         else:
-            print("No media or URL in message")
+            print(f"Message received (id: {message.id}) - No media or URL in message")
    
     # album（複数メディア/ファイル）ハンドラ
     @client.on(events.Album(chats=chat_id))
