@@ -19,7 +19,44 @@ download_dir = './downloads'  # ダウンロードフォルダ
 session_path = Path('./session')
 PROGRESS_LOG_INTERVAL = 60  # 進捗ログの表示間隔（秒）
 SYSTEM_NAME = "ADM System"  # メッセージ冒頭のシステム名（変更可能）
-#SYSTEM_NAME = "ᴬᴰᴹ ˢʸˢᵗᵉᵐ"
+
+
+class MessageWithFakeForward:
+    """forward.post_author を強制的に設定するためのラッパー"""
+    def __init__(self, message, fake_username):
+        self._msg = message
+        self._fake_username = fake_username[1:] if fake_username.startswith('@') else fake_username  # @なしで保存
+
+    def __getattr__(self, name):
+        # すべての属性は元のmessageに委譲
+        return getattr(self._msg, name)
+
+    @property
+    def forward(self):
+        # forward が存在しなければ新規作成、存在すれば post_author を上書き
+        if not hasattr(self._msg, 'forward') or self._msg.forward is None:
+            from telethon.tl.types import MessageFwdHeader
+            fake_fwd = MessageFwdHeader(
+                from_id=None,
+                date=None,
+                channel_post=None,
+                post_author=self._fake_username,
+                saved_from_peer=None,
+                saved_from_msg_id=None
+            )
+            return fake_fwd
+        else:
+            # 既存のforwardにpost_authorだけ強制上書き（プロパティで実現）
+            class PatchedForward:
+                def __init__(self, orig, username):
+                    self._orig = orig
+                    self._username = username
+                def __getattr__(self, name):
+                    return getattr(self._orig, name)
+                @property
+                def post_author(self):
+                    return self._username
+            return PatchedForward(self._msg.forward, self._fake_username)
 
 
 def get_file_extension(media):
@@ -63,56 +100,68 @@ def get_file_extension(media):
     return '.bin'
 
 
-def get_filename(media, message, is_url=False, channel_id=None, msg_id=None):
-    """オリジナルファイル名を取得（転送元ID使用、timestampなし）"""
-    if is_url and channel_id and msg_id:
-        # URLメッセージの場合: チャンネルID + メッセージIDでprefix
-        prefix = f"{channel_id}_{msg_id}"
-    else:
-        # 通常の転送判定（チャンネル/グループ/ユーザー/botから）
-        if message.forward and message.forward.from_id:
-            from_id = message.forward.from_id
-            if hasattr(from_id, 'channel_id'):  # チャンネル/グループ
-                channel_id = abs(from_id.channel_id)
-                forward_msg_id = message.forward.channel_post  # 転送元メッセージID (int)
-                prefix = f"{channel_id}_{forward_msg_id}"
-            else:  # ユーザー/bot
-                entity_id = from_id.user_id  # bot/ユーザーのID
-                # forward.id が利用できない場合のフォールバック
-                forward_msg_id = getattr(message.forward, 'saved_from_msg_id', getattr(message.forward, 'id', message.id))  # 安全取得
-                prefix = f"{entity_id}_{forward_msg_id}"
+def get_filename(media, message):
+    """
+    ファイル名生成：message.forward.post_author を最優先で取得
+    （handle_url_message で事前に username を強制設定しているため、常に正しい値が入る）
+    """
+    # 転送情報がある場合、またはURL経由で強制設定された post_author を使用
+    if message.forward and message.forward.post_author:
+        # post_author は通常 "@" なしで入っているので、@ を付与
+        username = message.forward.post_author.strip()
+        if not username.startswith('@'):
+            username = '@' + username
+        
+        # メッセージIDは channel_post か saved_from_msg_id か message.id の順で取得
+        msg_id = (getattr(message.forward, 'channel_post', None) or
+                  getattr(message.forward, 'saved_from_msg_id', None) or
+                  message.id)
+        prefix = f"{username}_{msg_id}"
+    
+    # forward があるが post_author がない場合（署名なしチャンネルなど）
+    elif message.forward and message.forward.from_id:
+        from_id = message.forward.from_id
+        if hasattr(from_id, 'channel_id'):
+            channel_id = abs(from_id.channel_id)
+            msg_id = (getattr(message.forward, 'channel_post', None) or
+                      getattr(message.forward, 'saved_from_msg_id', None) or
+                      message.id)
+            prefix = f"channel_{channel_id}_{msg_id}"
         else:
-            msg_id = message.id
-            prefix = f"saved_{msg_id}"
+            entity_id = from_id.user_id
+            msg_id = getattr(message.forward, 'saved_from_msg_id', message.id)
+            prefix = f"user_{entity_id}_{msg_id}"
     
+    # 転送でない（Saved Messagesに直接送信）
+    else:
+        prefix = f"saved_{message.id}"
+
+    # 拡張子取得
     ext = get_file_extension(media)
-    
-    # original_filename取得（Document限定）
+
+    # original_filename 取得
     original_base = None
     if isinstance(media, MessageMediaDocument):
         for attr in media.document.attributes:
             if isinstance(attr, DocumentAttributeFilename):
                 full_name = attr.file_name
-                # 拡張子を直接抜く（originalに拡張子付いてる場合）
                 original_base, file_ext = os.path.splitext(full_name)
-                if file_ext:  # 拡張子があればoriginal_baseをベースに、extを無視して統一
+                if file_ext:
                     ext = file_ext
                 else:
-                    original_base = full_name  # 拡張子なしならそのまま
+                    original_base = full_name
                 break
-        else:
-            original_base = None  # 属性なし
-    
-    # Photoや不明時はoriginal_base=None
+
     if isinstance(media, MessageMediaPhoto):
         original_base = None
-    
-    # original可: prefix + original_base + ext
+
+    # ファイル名組み立て
     if original_base:
         return f"{prefix}_{original_base}{ext}"
     else:
-        # original不可: prefix + ext (timestampなし)
-        return f"{prefix}{ext}"
+        # original名なし → ローカル message.id で完全ユニーク化
+        return f"{prefix}_{message.id}{ext}"
+
 
 # グローバル進捗トラッカー（ファイルごとのデータ保持）
 progress_data = {}  # {file_name: {'current': 0, 'total': 0, 'start_time': float}}
@@ -183,45 +232,51 @@ def detect_url_message(message):
 
 
 async def handle_url_message(client, message, channel_id, msg_id, is_public=False):
-    """URLメッセージからチャンネルメッセージを取得しメディアをダウンロード（公開/プライベート対応）"""
-    url_text = message.text or message.message  # 送信されたURLテキストを保持
     try:
         if is_public:
-            # 公開チャンネル: usernameでエンティティ取得
-            entity = await client.get_entity(channel_id)  # username文字列を渡す
+            entity = await client.get_entity(channel_id)
         else:
-            # プライベート: PeerChannelでID指定
-            entity = await client.get_entity(PeerChannel(channel_id))
-        
-        # メッセージ取得（idsをリストで指定 + limit=1で単一メッセージのみ）
-        target_messages = await client.get_messages(entity, ids=[msg_id], limit=1)
-        if not target_messages or len(target_messages) == 0:
-            print(f"Message not found: channel {channel_id}, id {msg_id}")
+            entity = await client.get_entity(PeerChannel(int(channel_id)))
+
+        result = await client.get_messages(entity, ids=msg_id)
+        if result is None:
+            print(f"Message not found: {channel_id}/{msg_id}")
             return
         
-        target_message = target_messages[0]  # リストから単一メッセージ取得
-        
-        print(f"Processing URL message: channel {channel_id}, id {msg_id} (public: {is_public})")
-        
-        # albumチェック
-        if target_message.grouped_id:
-            # albumメッセージを取得
-            album_messages = await client.get_messages(entity, min_id=target_message.id - 10, max_id=target_message.id + 10, limit=20)
-            album_messages = [m for m in album_messages if m.grouped_id == target_message.grouped_id and m.media]
-            if not album_messages:
-                print("No album media found")
-                return
-            await process_message_media(client, album_messages, url_message=message, is_url=True, channel_id=channel_id, msg_id=msg_id, original_url=url_text)
-        else:
-            if not target_message.media or not isinstance(target_message.media, (MessageMediaPhoto, MessageMediaDocument)):
-                print("No media in URL message")
-                return
-            await process_message_media(client, [target_message], url_message=message, is_url=True, channel_id=channel_id, msg_id=msg_id, original_url=url_text)
+        target_message = result[0] if isinstance(result, list) else result
+
+        # 公開チャンネルの場合、usernameを強制的に付与（ラッパーで実現）
+        messages_to_process = [target_message]
+        if is_public:
+            username = channel_id if channel_id.startswith('@') else f"@{channel_id}"
+            print(f"[DEBUG] Forcing username via wrapper: {username}")
+            # ラッパーで包んで渡す
+            messages_to_process = [MessageWithFakeForward(target_message, username)]
+
+            # アルバム処理もラッパーで包む
+            if getattr(target_message, 'grouped_id', None):
+                album_raw = await client.get_messages(
+                    entity, min_id=target_message.id-20, max_id=target_message.id+20, limit=50
+                )
+                album_msgs = [
+                    m for m in album_raw
+                    if m.grouped_id == target_message.grouped_id and m.media
+                ]
+                messages_to_process = [MessageWithFakeForward(m, username) for m in album_msgs]
+
+        await process_message_media(
+            client,
+            messages_to_process,
+            url_message=message,
+            is_url=True,
+            original_url=message.text
+        )
+
     except Exception as e:
         print(f"Error processing URL: {e}")
-        failed_files = [f"URL error: {str(e)}"]
-        total_media = 1
-        await send_completion_notification(client, [message], 0, [], [], failed_files, [], total_media, is_url=True, original_url=url_text)
+        import traceback
+        traceback.print_exc()
+        await client.send_message(chat_id, f"[ADM System]\nError: URL処理失敗\n`{e}`", parse_mode='md')
 
 
 async def download_single_media(client, message, max_retries=3, channel_id=None, msg_id=None):
@@ -234,7 +289,7 @@ async def download_single_media(client, message, max_retries=3, channel_id=None,
     
     # URLメッセージの場合のprefix調整
     is_url = channel_id is not None and msg_id is not None
-    original_fn = get_filename(message.media, message, is_url=is_url, channel_id=channel_id, msg_id=msg_id)
+    original_fn = get_filename(message.media, message)
     file_name = original_fn
     
     file_path = os.path.join(download_dir, file_name)
@@ -308,7 +363,7 @@ async def process_media_group(client, messages, channel_id=None, msg_id=None, is
    
     return success_count, completed_files, skipped_files, failed_files, successful_messages, len(download_tasks) # success_countのみカウント
 
-async def process_message_media(client, messages, url_message=None, is_url=False, channel_id=None, msg_id=None, original_url=None):
+async def process_message_media(client, messages, url_message=None, is_url=False, original_url=None):
     """メッセージメディアを処理（ダウンロード、通知、削除の共通関数）"""
     first_msg = messages[0]
    
@@ -322,10 +377,10 @@ async def process_message_media(client, messages, url_message=None, is_url=False
    
     if is_album:
         # album処理
-        count, completed_files, skipped_files, failed_files, successful_messages, total_media = await process_media_group(client, messages, channel_id=channel_id, msg_id=msg_id, is_url=is_url)
+        count, completed_files, skipped_files, failed_files, successful_messages, total_media = await process_media_group(client, messages, is_url=is_url)
     else:
         # 単一メディア処理
-        downloaded, error, status = await download_single_media(client, messages[0], channel_id=channel_id, msg_id=msg_id)
+        downloaded, error, status = await download_single_media(client, messages[0])
         if status == "success":
             count = 1
             completed_files = [downloaded]
@@ -469,7 +524,12 @@ async def main():
     async def album_handler(event):
         messages = event.messages
         first_msg_id = messages[0].id
-        print(f"Message received (id: {first_msg_id}) - Album detected") # 新規メッセージログ（album用）
+        
+        # grouped_id が存在する場合のみアルバムとして処理（単一メディアは除外）
+        if messages[0].grouped_id is None:
+            return
+        
+        print(f"Message received (id: {first_msg_id}) - Album detected")
         await process_message_media(client, messages)
    
     await client.run_until_disconnected()
