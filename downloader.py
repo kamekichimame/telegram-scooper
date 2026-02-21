@@ -1,5 +1,6 @@
 from telethon import TelegramClient, events
 from telethon.tl.types import MessageMediaPhoto, MessageMediaDocument, DocumentAttributeFilename, PeerChannel
+from telethon.tl.functions.channels import GetFullChannelRequest  # コメントURL対応で追加
 import os, re
 import time
 import asyncio
@@ -135,7 +136,7 @@ def get_filename(media, message):
     # 転送でない（Saved Messagesに直接送信）
     else:
         prefix = f"saved_{message.id}"
-
+    
     # 拡張子取得
     ext = get_file_extension(media)
 
@@ -151,7 +152,6 @@ def get_filename(media, message):
                 else:
                     original_base = full_name
                 break
-
     if isinstance(media, MessageMediaPhoto):
         original_base = None
 
@@ -161,7 +161,6 @@ def get_filename(media, message):
     else:
         # original名なし → ローカル message.id で完全ユニーク化
         return f"{prefix}_{message.id}{ext}"
-
 
 # グローバル進捗トラッカー（ファイルごとのデータ保持）
 progress_data = {}  # {file_name: {'current': 0, 'total': 0, 'start_time': float}}
@@ -217,18 +216,44 @@ async def progress_hook(current, total, file_name):
 
 
 def detect_url_message(message):
-    if message:
-        # プライベート: https://t.me/c/\d+/\d+
-        private_match = re.match(r'https://t\.me/c/(\d+)/(\d+)', message.text)
-        # 公開: https://t.me/[\w+]+/\d+
-        public_match = re.match(r'https://t\.me/([\w]+)/(\d+)', message.text)
+    """
+    メッセージテキストからTelegram URLを検出し、マッチ結果の4タプルを返す。
 
-        if private_match or public_match:
-            return (private_match, public_match)
-        else:
-            return False
-    else:
+    戻り値: (comment_private_match, comment_public_match, private_match, public_match)
+    いずれにも一致しない場合は False を返す。
+
+    対応パターン（優先順：コメント > 通常）:
+      [1] コメント・プライベート: https://t.me/c/<channel_id>/<post_id>?comment=<comment_id>
+      [2] コメント・公開       : https://t.me/<username>/<post_id>?comment=<comment_id>
+      [3] 通常・プライベート   : https://t.me/c/<channel_id>/<post_id>
+      [4] 通常・公開           : https://t.me/<username>/<post_id>
+    """
+    if not message or not message.text:
         return False
+
+    text = message.text.strip()
+
+    # --- [1] コメント・プライベート ---
+    comment_private_match = re.match(
+        r'https://t\.me/c/(\d+)/(\d+)\?comment=(\d+)', text
+    )
+    # --- [2] コメント・公開 ---
+    comment_public_match = re.match(
+        r'https://t\.me/([\w]+)/(\d+)\?comment=(\d+)', text
+    )
+    # --- [3] 通常・プライベート（コメントなし） ---
+    private_match = re.match(
+        r'https://t\.me/c/(\d+)/(\d+)$', text
+    )
+    # --- [4] 通常・公開（コメントなし） ---
+    public_match = re.match(
+        r'https://t\.me/([\w]+)/(\d+)$', text
+    )
+
+    if comment_private_match or comment_public_match or private_match or public_match:
+        return (comment_private_match, comment_public_match, private_match, public_match)
+
+    return False
 
 
 async def handle_url_message(client, message, channel_id, msg_id, is_public=False):
@@ -263,7 +288,7 @@ async def handle_url_message(client, message, channel_id, msg_id, is_public=Fals
                     if m.grouped_id == target_message.grouped_id and m.media
                 ]
                 messages_to_process = [MessageWithFakeForward(m, username) for m in album_msgs]
-
+        
         await process_message_media(
             client,
             messages_to_process,
@@ -279,13 +304,104 @@ async def handle_url_message(client, message, channel_id, msg_id, is_public=Fals
         await client.send_message(chat_id, f"[ADM System]\nError: URL処理失敗\n`{e}`", parse_mode='md')
 
 
+async def handle_comment_url_message(client, message, channel_id, post_id, comment_id, is_public=False):
+    """
+    コメントURL（例: https://t.me/xfuliji/344?comment=16934）を処理する。
+
+    コメントはチャンネル本体ではなく、チャンネルにリンクされた
+    ディスカッショングループ（スーパーグループ）に投稿される。
+    そのため以下の手順でメッセージを取得する：
+      1. チャンネルエンティティを取得
+      2. GetFullChannelRequest でリンク先の linked_chat_id（ディスカッショングループ）を取得
+      3. ディスカッショングループから comment_id のメッセージを取得
+      4. ファイル名用に元チャンネルの username を付与してダウンロード
+    """
+    try:
+        # --- 1. チャンネルエンティティ取得 ---
+        if is_public:
+            entity = await client.get_entity(channel_id)
+        else:
+            entity = await client.get_entity(PeerChannel(int(channel_id)))
+
+        # --- 2. リンク済みディスカッショングループのIDを取得 ---
+        full_channel = await client(GetFullChannelRequest(entity))
+        linked_chat_id = full_channel.full_chat.linked_chat_id
+
+        if not linked_chat_id:
+            msg = "このチャンネルにはディスカッショングループが設定されていません"
+            print(f"[handle_comment_url] {msg}")
+            await client.send_message(
+                chat_id,
+                f"[{SYSTEM_NAME}]\nError: {msg}\n`{message.text}`",
+                parse_mode='md'
+            )
+            return
+
+        print(f"[handle_comment_url] linked_chat_id={linked_chat_id}, comment_id={comment_id}")
+
+        # --- 3. ディスカッショングループからコメントを取得 ---
+        discussion_entity = await client.get_entity(PeerChannel(linked_chat_id))
+        result = await client.get_messages(discussion_entity, ids=int(comment_id))
+        target_message = result[0] if isinstance(result, list) else result
+
+        if target_message is None or not target_message.media:
+            print(f"[handle_comment_url] Comment not found or has no media: comment_id={comment_id}")
+            await client.send_message(
+                chat_id,
+                f"[{SYSTEM_NAME}]\nError: コメントが見つからないか、メディアがありません\n`{message.text}`",
+                parse_mode='md'
+            )
+            return
+
+        # --- 4. ファイル名用 username を元チャンネルに基づいて設定 ---
+        if is_public:
+            # 公開チャンネルは username をそのまま使用
+            username = channel_id if str(channel_id).startswith('@') else f"@{channel_id}"
+        else:
+            # プライベートチャンネルは channel_id 数値を使用
+            username = f"@channel_{channel_id}"
+
+        print(f"[handle_comment_url] Forcing username via wrapper: {username}")
+        messages_to_process = [MessageWithFakeForward(target_message, username)]
+
+        # アルバム（grouped_id）対応
+        if getattr(target_message, 'grouped_id', None):
+            album_raw = await client.get_messages(
+                discussion_entity,
+                min_id=target_message.id - 20,
+                max_id=target_message.id + 20,
+                limit=50
+            )
+            album_msgs = [
+                m for m in album_raw
+                if m.grouped_id == target_message.grouped_id and m.media
+            ]
+            messages_to_process = [MessageWithFakeForward(m, username) for m in album_msgs]
+
+        await process_message_media(
+            client,
+            messages_to_process,
+            url_message=message,
+            is_url=True,
+            original_url=message.text
+        )
+
+    except Exception as e:
+        print(f"Error processing comment URL: {e}")
+        import traceback
+        traceback.print_exc()
+        await client.send_message(
+            chat_id,
+            f"[{SYSTEM_NAME}]\nError: コメントURL処理失敗\n`{e}`",
+            parse_mode='md'
+        )
+
 async def download_single_media(client, message, max_retries=3, channel_id=None, msg_id=None):
     """単一メディアをダウンロードし、ファイル名を返す（全タイプ対応、進捗ログ + リトライ追加）"""
     if not message.media:
         return None, None, None  # file_name, error, status (success/failed/skipped)
     
-    if not os.path.exists(download_dir):
-        os.makedirs(download_dir)
+    os.makedirs(download_dir, exist_ok=True)
     
     # URLメッセージの場合のprefix調整
     is_url = channel_id is not None and msg_id is not None
@@ -362,6 +478,7 @@ async def process_media_group(client, messages, channel_id=None, msg_id=None, is
         last_overall_log_time = 0
    
     return success_count, completed_files, skipped_files, failed_files, successful_messages, len(download_tasks) # success_countのみカウント
+
 
 async def process_message_media(client, messages, url_message=None, is_url=False, original_url=None):
     """メッセージメディアを処理（ダウンロード、通知、削除の共通関数）"""
@@ -461,6 +578,7 @@ async def send_completion_notification(client, messages, count, completed_files,
     await client.send_message(chat_id, notify_text, parse_mode='md')  # Markdown V1有効化
     print(f"Notification sent for group (completed: {count}, skipped: {num_skipped}, failed: {num_failed}/{total_media})")
 
+
 async def delete_successful_messages(client, successful_messages):
     """成功メッセージを削除"""
     for msg in successful_messages:
@@ -469,6 +587,7 @@ async def delete_successful_messages(client, successful_messages):
             print(f"Deleted message {msg.id} (download success)")
         except Exception as e:
             print(f"Failed to delete message {msg.id}: {e}")
+
 
 async def main():
     session_dir = Path(__file__).parent / 'session'
@@ -483,7 +602,6 @@ async def main():
     @client.on(events.NewMessage(chats=chat_id, func=lambda e: e.grouped_id is None))
     async def single_handler(event):
         message = event.message
-
         if message.media:
             if isinstance(message.media, (MessageMediaPhoto, MessageMediaDocument)):
                 print(f"Message received (id: {message.id}) - Single media detected")
@@ -495,26 +613,53 @@ async def main():
         
         # URLチェック（チャンネルURL形式）
         elif message.text and detect_url_message(message):
-            private_match, public_match = detect_url_message(message)
-            
-            if private_match:
+            comment_private_match, comment_public_match, private_match, public_match = detect_url_message(message)
+
+            # --- [1] コメント・プライベート ---
+            if comment_private_match:
+                print(f"Message received (id: {message.id}) - Private channel comment URL detected")
+                channel_id_str, post_id_str, comment_id_str = comment_private_match.groups()
+                await handle_comment_url_message(
+                    client, message,
+                    channel_id=int(channel_id_str),
+                    post_id=int(post_id_str),
+                    comment_id=int(comment_id_str),
+                    is_public=False
+                )
+
+            # --- [2] コメント・公開 ---
+            elif comment_public_match:
+                print(f"Message received (id: {message.id}) - Public channel comment URL detected")
+                username, post_id_str, comment_id_str = comment_public_match.groups()
+                await handle_comment_url_message(
+                    client, message,
+                    channel_id=username,
+                    post_id=int(post_id_str),
+                    comment_id=int(comment_id_str),
+                    is_public=True
+                )
+
+            # --- [3] 通常・プライベート ---
+            elif private_match:
                 print(f"Message received (id: {message.id}) - Private channel URL detected")
                 channel_id_str, msg_id_str = private_match.groups()
-                channel_id = int(channel_id_str)
-                msg_id = int(msg_id_str)
-                is_public = False
+                await handle_url_message(
+                    client, message,
+                    channel_id=int(channel_id_str),
+                    msg_id=int(msg_id_str),
+                    is_public=False
+                )
+
+            # --- [4] 通常・公開 ---
             elif public_match:
                 print(f"Message received (id: {message.id}) - Public channel URL detected")
                 username, msg_id_str = public_match.groups()
-                msg_id = int(msg_id_str)
-                # usernameを一時IDとして扱う（実際のダウンロード時はget_entityでエンティティ取得）
-                channel_id = username  # 文字列としてprefixに使用
-                is_public = True
-            
-            # handle_url_message呼び出し（公開/プライベート共通）
-            if private_match or public_match:
-                await handle_url_message(client, message, channel_id, msg_id, is_public)
-                return  # URL処理後、終了（メディアチェックスキップ）
+                await handle_url_message(
+                    client, message,
+                    channel_id=username,
+                    msg_id=int(msg_id_str),
+                    is_public=True
+                )
 
         else:
             print(f"Message received (id: {message.id}) - No media or URL in message")
@@ -533,6 +678,7 @@ async def main():
         await process_message_media(client, messages)
    
     await client.run_until_disconnected()
+
 
 if __name__ == '__main__':
     asyncio.run(main())
