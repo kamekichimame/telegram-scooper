@@ -11,4 +11,4 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 # コンテナ起動時にスクリプトを実行
-CMD ["python", "downloader.py"]
+CMD ["python", "downloader/downloader.py"]

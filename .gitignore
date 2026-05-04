@@ -4,3 +4,4 @@ venv/
 session*
 .continue/
 downloads/
+test_data/

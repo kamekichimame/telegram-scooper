@@ -1,0 +1,15 @@
+import os
+from dotenv import load_dotenv
+
+# Load environment variables from .env
+load_dotenv()
+
+API_ID = int(os.getenv('API_ID', '0'))
+API_HASH = os.getenv('API_HASH', '')
+PHONE = os.getenv('PHONE', '')
+CHAT_ID = os.getenv('CHAT_ID', 'me')  # Default 'me (Saved Messages)'
+
+DOWNLOAD_DIR = './downloads'
+SESSION_PATH_DIR = './session'
+PROGRESS_LOG_INTERVAL = 60
+SYSTEM_NAME = "ADM System"
