@@ -1,0 +1,16 @@
+services:
+  telegram-auto-save-media:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: telegram-auto-save-media
+    restart: unless-stopped
+    volumes:
+      - ./.env:/app/.env
+      - ~/mountpoint:/app/downloads
+      - ./session:/app/session
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
