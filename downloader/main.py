@@ -5,7 +5,7 @@ from pathlib import Path
 from telethon import TelegramClient, events
 from telethon.tl.types import MessageMediaPhoto, MessageMediaDocument
 
-from config import API_ID, API_HASH, PHONE, CHAT_ID, SESSION_PATH_DIR
+from config import API_ID, API_HASH, PHONE, CHAT_ID, SESSION_PATH_DIR, USE_IPV6
 from url_handler import parse_telegram_url, fetch_target_messages
 from media_downloader import process_media_group
 from notifier import send_completion_notification
@@ -72,7 +72,10 @@ async def main():
     session_path = session_dir / 'tgclient.session'
     session_dir.mkdir(parents=True, exist_ok=True)
     
-    client = TelegramClient(str(session_path), API_ID, API_HASH)
+    if USE_IPV6:
+        client = TelegramClient(str(session_path), API_ID, API_HASH, use_ipv6=True)
+    else:
+        client = TelegramClient(str(session_path), API_ID, API_HASH)
     await client.start(phone=PHONE)
    
     logger.info("Monitoring Saved Messages for new media... (Press Ctrl+C to stop)")
