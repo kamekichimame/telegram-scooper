@@ -1,6 +1,9 @@
 import time
+import logging
 
 from config import PROGRESS_LOG_INTERVAL
+
+logger = logging.getLogger("downloader")
 
 # Global progress tracker
 progress_data = {}  # {file_name: {'current': 0, 'total': 0, 'start_time': float}}
@@ -14,7 +17,7 @@ def log_file_progress(file_name):
     percent = (data['current'] / data['total']) * 100
     received_mb = data['current'] / (1024 * 1024)
     total_mb = data['total'] / (1024 * 1024)
-    print(f"Progress for {file_name}: {percent:.1f}% ({received_mb:.1f}/{total_mb:.1f} MB)")
+    logger.info(f"Progress for {file_name}: {percent:.1f}% ({received_mb:.1f}/{total_mb:.1f} MB)")
 
 def log_all_active_progresses():
     """Log all active downloads synchronously based on interval."""
@@ -23,10 +26,10 @@ def log_all_active_progresses():
     if current_time - last_overall_log_time < PROGRESS_LOG_INTERVAL or len(progress_data) == 0:
         return
     
-    print(f"=== Progress Update at {time.strftime('%H:%M:%S')} ===")
+    logger.info(f"=== Progress Update at {time.strftime('%H:%M:%S')} ===")
     for file_name in list(progress_data.keys()):
         log_file_progress(file_name)
-    print("=== End Progress Update ===")
+    logger.info("=== End Progress Update ===")
     last_overall_log_time = current_time
 
 async def progress_hook(current, total, file_name):
@@ -44,7 +47,7 @@ async def progress_hook(current, total, file_name):
     log_all_active_progresses()
     
     if total > 0 and current >= total:
-        print(f"Progress for {file_name}: Download complete!")
+        logger.info(f"Progress for {file_name}: Download complete!")
         del progress_data[file_name]
 
 def cleanup_progress(file_name):

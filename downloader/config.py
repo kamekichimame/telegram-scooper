@@ -10,7 +10,7 @@ API_HASH = os.getenv('API_HASH', '')
 PHONE = os.getenv('PHONE', '')
 CHAT_ID = os.getenv('CHAT_ID', 'me')  # Default 'me (Saved Messages)'
 
-DOWNLOAD_DIR = './downloads'
-SESSION_PATH_DIR = './session'
+DOWNLOAD_DIR = '/app/downloads'
+SESSION_PATH_DIR = '/app/session'
 PROGRESS_LOG_INTERVAL = 60
 SYSTEM_NAME = "ADM System"

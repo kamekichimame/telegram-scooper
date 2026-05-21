@@ -3,6 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      network: host     # build時にhostのネットワーク使用(IPv6 Only VPS対策)
     container_name: telegram-auto-save-media
     restart: unless-stopped
     volumes:

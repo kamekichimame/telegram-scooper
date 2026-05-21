@@ -1,10 +1,13 @@
 import os
 import asyncio
+import logging
 from telethon.tl.types import MessageMediaPhoto, MessageMediaDocument
 
 from config import DOWNLOAD_DIR
 from utils import get_filename
 from progress import progress_hook, cleanup_progress
+
+logger = logging.getLogger("downloader")
 
 async def download_single_media(client, message, max_retries=3):
     """
@@ -22,7 +25,7 @@ async def download_single_media(client, message, max_retries=3):
     
     # 既存ファイルチェック: 存在したらスキップ
     if os.path.exists(file_path):
-        print(f"File already exists, skipping: {file_name}")
+        logger.info(f"File already exists, skipping: {file_name}")
         return file_name, None, "skipped"
     
     for attempt in range(1, max_retries + 1):
@@ -32,20 +35,20 @@ async def download_single_media(client, message, max_retries=3):
                 def p_hook(current, total):
                     asyncio.create_task(progress_hook(current, total, fname))
                 return p_hook
-
+ 
             await message.download_media(
                 file=file_path, 
                 progress_callback=make_progress_callback(file_name)
             )
             return file_name, None, "success"
         except Exception as e:
-            print(f"Download attempt {attempt}/{max_retries} failed for message {message.id}: {e}")
+            logger.warning(f"Download attempt {attempt}/{max_retries} failed for message {message.id}: {e}")
             cleanup_progress(file_name)
             if attempt < max_retries:
                 await asyncio.sleep(30)
             else:
                 error_msg = f"message {message.id} - {str(e)}"
-                print(f"Download failed permanently for message {message.id}: {e}")
+                logger.error(f"Download failed permanently for message {message.id}: {e}")
                 return None, error_msg, "failed"
     
     return None, None, "failed"

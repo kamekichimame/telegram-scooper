@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from pathlib import Path
 from telethon import TelegramClient, events
 from telethon.tl.types import MessageMediaPhoto, MessageMediaDocument
@@ -7,6 +8,14 @@ from config import API_ID, API_HASH, PHONE, CHAT_ID, SESSION_PATH_DIR
 from url_handler import parse_telegram_url, fetch_target_messages
 from media_downloader import process_media_group
 from notifier import send_completion_notification
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S"
+)
+logger = logging.getLogger("downloader")
 
 async def process_messages(client, messages, url_message=None, original_url=None):
     """
@@ -18,7 +27,7 @@ async def process_messages(client, messages, url_message=None, original_url=None
         
     media_msgs = [m for m in messages if m.media and isinstance(m.media, (MessageMediaPhoto, MessageMediaDocument))]
     if not media_msgs:
-        print("No media in messages")
+        logger.info("No media in messages")
         return
         
     completed, skipped, failed, successful_msgs = await process_media_group(client, media_msgs)
@@ -45,9 +54,9 @@ async def process_messages(client, messages, url_message=None, original_url=None
     for msg in msgs_to_delete:
         try:
             await msg.delete()
-            print(f"Deleted message {msg.id}")
+            logger.info(f"Deleted message {msg.id}")
         except Exception as e:
-            print(f"Failed to delete message {msg.id}: {e}")
+            logger.error(f"Failed to delete message {msg.id}: {e}")
 
 async def main():
     session_dir = Path(SESSION_PATH_DIR)
@@ -57,7 +66,7 @@ async def main():
     client = TelegramClient(str(session_path), API_ID, API_HASH)
     await client.start(phone=PHONE)
    
-    print("Monitoring Saved Messages for new media... (Press Ctrl+C to stop)")
+    logger.info("Monitoring Saved Messages for new media... (Press Ctrl+C to stop)")
    
     @client.on(events.NewMessage(chats=CHAT_ID, func=lambda e: e.grouped_id is None))
     async def single_handler(event):
@@ -66,18 +75,18 @@ async def main():
         # Check for single media
         if message.media:
             if isinstance(message.media, (MessageMediaPhoto, MessageMediaDocument)):
-                print(f"Message received (id: {message.id}) - Single media detected")
+                logger.info(f"Message received (id: {message.id}) - Single media detected")
                 await process_messages(client, [message])
         
         # Check for URL string
         elif message.text:
             url_info = parse_telegram_url(message.text)
             if url_info:
-                print(f"Message received (id: {message.id}) - URL detected ({url_info['type']})")
+                logger.info(f"Message received (id: {message.id}) - URL detected ({url_info['type']})")
                 
                 messages_to_process, error = await fetch_target_messages(client, url_info)
                 if error:
-                    print(f"Error fetching URL targets: {error}")
+                    logger.error(f"Error fetching URL targets: {error}")
                     await client.send_message(CHAT_ID, f"Error: {error}\n`{message.text}`", parse_mode='md')
                     return
                 
@@ -89,7 +98,7 @@ async def main():
                         original_url=message.text
                     )
             else:
-                print(f"Message received (id: {message.id}) - No media or URL in message")
+                logger.info(f"Message received (id: {message.id}) - No media or URL in message")
                 
     @client.on(events.Album(chats=CHAT_ID))
     async def album_handler(event):
@@ -97,7 +106,7 @@ async def main():
         if not messages or messages[0].grouped_id is None:
             return
             
-        print(f"Message received (id: {messages[0].id}) - Album detected")
+        logger.info(f"Message received (id: {messages[0].id}) - Album detected")
         await process_messages(client, messages)
    
     await client.run_until_disconnected()

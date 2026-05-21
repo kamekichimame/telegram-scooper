@@ -1,7 +1,10 @@
 import re
+import logging
 from telethon.tl.types import PeerChannel
 from telethon.tl.functions.channels import GetFullChannelRequest
 from utils import MessageWithFakeForward
+
+logger = logging.getLogger("downloader")
 
 def parse_telegram_url(text):
     """
@@ -127,6 +130,5 @@ async def fetch_target_messages(client, url_info):
         return messages_to_process, None
 
     except Exception as e:
-        import traceback
-        traceback.print_exc()
+        logger.exception("Error processing URL")
         return None, f"URL処理エラー: {e}"

@@ -1,4 +1,7 @@
+import logging
 from config import SYSTEM_NAME, CHAT_ID
+
+logger = logging.getLogger("downloader")
 
 async def send_completion_notification(client, completed, skipped, failed, total_media, first_msg=None, original_url=None):
     """
@@ -43,4 +46,4 @@ async def send_completion_notification(client, completed, skipped, failed, total
             notify_text += f"\nOriginal message: {url}"
     
     await client.send_message(CHAT_ID, notify_text, parse_mode='md')
-    print(f"Notification sent for group (completed: {num_completed}, skipped: {num_skipped}, failed: {num_failed}/{total_media})")
+    logger.info(f"Notification sent for group (completed: {num_completed}, skipped: {num_skipped}, failed: {num_failed}/{total_media})")
