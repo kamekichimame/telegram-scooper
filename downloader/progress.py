@@ -26,10 +26,8 @@ def log_all_active_progresses():
     if current_time - last_overall_log_time < PROGRESS_LOG_INTERVAL or len(progress_data) == 0:
         return
     
-    logger.info(f"=== Progress Update at {time.strftime('%H:%M:%S')} ===")
     for file_name in list(progress_data.keys()):
         log_file_progress(file_name)
-    logger.info("=== End Progress Update ===")
     last_overall_log_time = current_time
 
 async def progress_hook(current, total, file_name):

@@ -3,5 +3,6 @@
 venv/
 session*
 .continue/
+.antigravitycli/
 downloads/
 test_data/

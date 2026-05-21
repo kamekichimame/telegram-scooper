@@ -1,5 +1,7 @@
 FROM python:3.14-slim
 
+ENV PYTHONUNBUFFERED=1
+
 # 作業ディレクトリを設定
 WORKDIR /app
 
@@ -11,4 +13,4 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY ./downloader ./downloader
 
 # コンテナ起動時にスクリプトを実行
-CMD ["python", "downloader/downloader.py"]
+CMD ["python", "downloader/main.py"]

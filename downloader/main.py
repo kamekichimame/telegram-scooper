@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import sys
 from pathlib import Path
 from telethon import TelegramClient, events
 from telethon.tl.types import MessageMediaPhoto, MessageMediaDocument
@@ -13,9 +14,17 @@ from notifier import send_completion_notification
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S"
+    datefmt="%Y-%m-%d %H:%M:%S",
+    handlers=[
+        logging.StreamHandler(sys.stdout)
+    ],
+    force=True
 )
 logger = logging.getLogger("downloader")
+
+# Disable verbose logging from telethon (only show WARNING and higher)
+logging.getLogger("telethon").setLevel(logging.WARNING)
+
 
 async def process_messages(client, messages, url_message=None, original_url=None):
     """
@@ -72,13 +81,12 @@ async def main():
     async def single_handler(event):
         message = event.message
         
-        # Check for single media
-        if message.media:
-            if isinstance(message.media, (MessageMediaPhoto, MessageMediaDocument)):
-                logger.info(f"Message received (id: {message.id}) - Single media detected")
-                await process_messages(client, [message])
+        # Check for single media (excluding webpage link previews)
+        if message.media and isinstance(message.media, (MessageMediaPhoto, MessageMediaDocument)):
+            logger.info(f"Message received (id: {message.id}) - Single media detected")
+            await process_messages(client, [message])
         
-        # Check for URL string
+        # Check for URL string (handles URL messages with link previews as well)
         elif message.text:
             url_info = parse_telegram_url(message.text)
             if url_info:
