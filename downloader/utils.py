@@ -2,6 +2,9 @@ import os
 import mimetypes
 from telethon.tl.types import MessageMediaPhoto, MessageMediaDocument, DocumentAttributeFilename
 
+from config import FILENAME_ID_PAD
+from forward_info import get_forward_message_id
+
 class MessageWithFakeForward:
     """Wrapper to force set forward.post_author or other properties."""
     def __init__(self, message, fake_username):
@@ -70,34 +73,45 @@ def get_file_extension(media):
         return '.bin'
     return '.bin'
 
-def get_filename(media, message):
-    """Generate a unique filename using forwarding info or fallback to IDs."""
+def get_order_prefix(order_id):
+    """
+    Sortable prefix built from the destination chat message id.
+    That id increases monotonically with arrival, so sorting file names by
+    name yields the order the media was sent to the destination chat.
+    """
+    if order_id is None:
+        return ''
+    if FILENAME_ID_PAD > 0:
+        return f"{int(order_id):0{FILENAME_ID_PAD}d}-"
+    return f"{int(order_id)}-"
+
+def get_filename(media, message, order_id=None, forward_username=None):
+    """
+    Generate a unique filename using forwarding info or fallback to IDs.
+    forward_username is the resolved @username of a user/bot sender, see forward_info.
+    """
     if message.forward and message.forward.post_author:
         username = message.forward.post_author.strip()
         if not username.startswith('@'):
             username = '@' + username
-        
-        msg_id = (getattr(message.forward, 'channel_post', None) or
-                  getattr(message.forward, 'saved_from_msg_id', None) or
-                  message.id)
-        prefix = f"{username}_{msg_id}"
+        prefix = f"{username}_{get_forward_message_id(message) or message.id}"
     
     elif message.forward and message.forward.from_id:
         from_id = message.forward.from_id
+        msg_id = get_forward_message_id(message) or message.id
         if hasattr(from_id, 'channel_id'):
-            channel_id = abs(from_id.channel_id)
-            msg_id = (getattr(message.forward, 'channel_post', None) or
-                      getattr(message.forward, 'saved_from_msg_id', None) or
-                      message.id)
-            prefix = f"channel_{channel_id}_{msg_id}"
+            prefix = f"channel_{abs(from_id.channel_id)}_{msg_id}"
+        elif forward_username:
+            prefix = f"@{forward_username}_{msg_id}"
+        elif hasattr(from_id, 'user_id'):
+            prefix = f"user_{from_id.user_id}_{msg_id}"
         else:
-            entity_id = from_id.user_id
-            msg_id = getattr(message.forward, 'saved_from_msg_id', message.id)
-            prefix = f"user_{entity_id}_{msg_id}"
+            prefix = f"saved_{message.id}"
     
     else:
         prefix = f"saved_{message.id}"
     
+    order_prefix = get_order_prefix(order_id)
     ext = get_file_extension(media)
 
     original_base = None
@@ -113,6 +127,6 @@ def get_filename(media, message):
                 break
                 
     if original_base:
-        return f"{prefix}_{original_base}{ext}"
+        return f"{order_prefix}{prefix}_{original_base}{ext}"
     else:
-        return f"{prefix}_{message.id}{ext}"
+        return f"{order_prefix}{prefix}_{message.id}{ext}"

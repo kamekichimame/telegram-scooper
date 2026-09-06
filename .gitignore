@@ -2,6 +2,7 @@
 .env
 venv/
 session*
+state/
 .continue/
 .antigravitycli/
 downloads/
