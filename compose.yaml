@@ -10,6 +10,7 @@ services:
       - ./.env:/app/.env
       - ~/mountpoint:/app/downloads
       - ./session:/app/session
+      - ./state:/app/state
     logging:
       driver: json-file
       options:
