@@ -1,9 +1,13 @@
 .DS_Store
 .env
 venv/
+__pycache__/
+*.py[cod]
 session*
 state/
 .continue/
 .antigravitycli/
 downloads/
+staging/
+rclone/
 test_data/

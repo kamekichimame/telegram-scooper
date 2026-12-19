@@ -6,9 +6,13 @@ services:
       network: host     # build時にhostのネットワーク使用(IPv6 Only VPS対策)
     container_name: telegram-auto-save-media
     restart: unless-stopped
+    ports:
+      - "8080:8080"
     volumes:
       - ./.env:/app/.env
-      - ~/mountpoint:/app/downloads
+      - ./downloads:/app/downloads
+      - ./staging:/app/staging
+      - ./rclone:/app/rclone
       - ./session:/app/session
       - ./state:/app/state
     logging:
