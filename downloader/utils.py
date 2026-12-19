@@ -1,9 +1,63 @@
+import json
 import os
 import mimetypes
-from telethon.tl.types import MessageMediaPhoto, MessageMediaDocument, DocumentAttributeFilename
+from telethon.tl.types import (
+    DocumentAttributeFilename,
+    MessageMediaDocument,
+    MessageMediaPhoto,
+)
 
 from config import FILENAME_ID_PAD
 from forward_info import get_forward_message_id
+
+_ENTITY_TYPE_MAP = {
+    "MessageEntityBold": "bold",
+    "MessageEntityItalic": "italic",
+    "MessageEntityUnderline": "underline",
+    "MessageEntityStrike": "strike",
+    "MessageEntityCode": "code",
+    "MessageEntityPre": "pre",
+    "MessageEntitySpoiler": "spoiler",
+    "MessageEntityBlockquote": "blockquote",
+    "MessageEntityUrl": "url",
+    "MessageEntityTextUrl": "text_url",
+    "MessageEntityHashtag": "hashtag",
+    "MessageEntityMention": "mention",
+    "MessageEntityCashtag": "cashtag",
+    "MessageEntityEmail": "email",
+}
+
+
+def serialize_entities(entities):
+    """
+    Serializes Telethon message.entities into a compact JSON string for the WebUI.
+    Telegram offsets and lengths are in UTF-16 code units, matching JS String.slice().
+    """
+    if not entities:
+        return None
+    out = []
+    for ent in entities:
+        kind = _ENTITY_TYPE_MAP.get(type(ent).__name__)
+        if not kind:
+            continue
+        item = {
+            "t": kind,
+            "o": int(getattr(ent, "offset", 0)),
+            "l": int(getattr(ent, "length", 0)),
+        }
+        if kind == "text_url":
+            url = getattr(ent, "url", None)
+            if url:
+                item["url"] = url
+        elif kind == "pre":
+            lang = getattr(ent, "language", None)
+            if lang:
+                item["lang"] = lang
+        elif kind == "blockquote":
+            if getattr(ent, "collapsed", False):
+                item["collapsed"] = True
+        out.append(item)
+    return json.dumps(out, ensure_ascii=False) if out else None
 
 class MessageWithFakeForward:
     """Wrapper to force set forward.post_author or other properties."""

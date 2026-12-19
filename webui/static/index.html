@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Telegram Auto Save Media</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Sidebar (Telegram Chat List Style) -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand">
+          <div class="brand-icon" data-icon="send" data-icon-size="18" aria-hidden="true"></div>
+          <div class="brand-text">
+            <h1>Saved Media</h1>
+            <div class="brand-badges">
+              <span id="badge-storage" class="pill pill-muted">local</span>
+              <span id="badge-tg" class="pill pill-muted">offline</span>
+            </div>
+          </div>
+        </div>
+        <button id="btn-close-sidebar" class="icon-btn mobile-only" title="閉じる">
+          <span data-icon="x" data-icon-size="16"></span>
+        </button>
+      </div>
+
+      <div class="search-box">
+        <span class="search-icon" data-icon="search" data-icon-size="15"></span>
+        <input
+          id="search-input"
+          type="search"
+          placeholder="ファイル名・本文・送信元・ID で検索..."
+          autocomplete="off"
+        />
+      </div>
+
+      <div class="filter-section">
+        <div class="filter-row" id="status-filters">
+          <button class="filter-chip active" data-status="all">すべて <span id="cnt-all">0</span></button>
+          <button class="filter-chip" data-status="done">完了 <span id="cnt-done">0</span></button>
+          <button class="filter-chip" data-status="pending">処理中 <span id="cnt-pending">0</span></button>
+          <button class="filter-chip" data-status="failed">失敗 <span id="cnt-failed">0</span></button>
+        </div>
+        <div class="filter-row storage-row" id="storage-filters">
+          <button class="filter-chip small active" data-storage="all">全ストレージ</button>
+          <button class="filter-chip small" data-storage="rclone">
+            <span data-icon="cloud" data-icon-size="12"></span> rclone
+          </button>
+          <button class="filter-chip small" data-storage="local">
+            <span data-icon="hardDrive" data-icon-size="12"></span> local
+          </button>
+        </div>
+      </div>
+
+      <div class="chat-list-title">転送元 / チャンネル</div>
+      <div id="sender-list" class="chat-list">
+        <!-- Populated by app.js -->
+      </div>
+
+      <div class="sidebar-footer">
+        <button id="btn-scan" class="action-btn" title="監視チャットを今すぐスキャン">
+          <span data-icon="refreshCw" data-icon-size="14"></span> スキャン
+        </button>
+        <button id="btn-sync" class="action-btn" title="リモート/ローカルの実ファイルとDBを同期">
+          <span data-icon="arrowLeftRight" data-icon-size="14"></span> ストレージ同期
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Telegram Chat Timeline -->
+    <main class="chat-pane">
+      <header class="chat-header">
+        <div class="chat-header-left">
+          <button id="btn-open-sidebar" class="icon-btn mobile-only" title="メニュー">
+            <span data-icon="menu" data-icon-size="17"></span>
+          </button>
+          <div class="chat-title-block">
+            <h2 id="current-view-title">すべての保存済みメディア</h2>
+            <div id="current-view-sub" class="chat-subtitle">読み込み中...</div>
+          </div>
+        </div>
+        <div class="chat-header-right">
+          <button id="btn-order" class="header-btn" title="並び順を切替">
+            <span data-icon="arrowDownWideNarrow" data-icon-size="14"></span>
+            <span id="btn-order-label">新しい順</span>
+          </button>
+          <button id="btn-refresh" class="header-btn" title="再読み込み">
+            <span data-icon="refreshCw" data-icon-size="14"></span> 更新
+          </button>
+        </div>
+      </header>
+
+      <!-- Live Transfer Progress Strip (SSE) -->
+      <section id="progress-bar-panel" class="progress-panel hidden"></section>
+
+      <!-- Timeline Feed -->
+      <section id="timeline" class="timeline">
+        <div id="timeline-content" class="timeline-content"></div>
+        <div id="timeline-empty" class="empty-state hidden">
+          <div class="empty-icon" data-icon="inbox" data-icon-size="44"></div>
+          <p>該当するメッセージがありません</p>
+        </div>
+        <div id="load-more-wrap" class="load-more-wrap hidden">
+          <button id="btn-load-more" class="load-more-btn">さらに読み込む</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Lightbox Modal -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true">
+    <div class="lightbox-backdrop"></div>
+    <div class="lightbox-content">
+      <div class="lightbox-topbar">
+        <div class="lightbox-meta">
+          <div id="lb-filename" class="lb-filename"></div>
+          <div id="lb-sub" class="lb-sub"></div>
+        </div>
+        <div class="lightbox-actions">
+          <a id="lb-source-link" class="lb-btn hidden" target="_blank" rel="noopener noreferrer">
+            元メッセージ <span data-icon="externalLink" data-icon-size="13"></span>
+          </a>
+          <a id="lb-download" class="lb-btn" download>
+            <span data-icon="download" data-icon-size="14"></span> ダウンロード
+          </a>
+          <button id="lb-delete" class="lb-btn lb-btn-danger">
+            <span data-icon="trash2" data-icon-size="14"></span> 削除
+          </button>
+          <button id="lb-close" class="lb-btn" title="閉じる">
+            <span data-icon="x" data-icon-size="16"></span>
+          </button>
+        </div>
+      </div>
+      <div id="lb-stage" class="lightbox-stage"></div>
+      <div id="lb-caption" class="lightbox-caption hidden"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
