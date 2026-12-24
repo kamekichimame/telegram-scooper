@@ -203,6 +203,7 @@ def create_app(
             resp_headers = {
                 "Content-Disposition": disposition,
                 "Accept-Ranges": upstream.headers.get("accept-ranges", "bytes"),
+                "Cache-Control": "private, max-age=86400",
             }
             for h in ("content-length", "content-range", "etag", "last-modified"):
                 if h in upstream.headers:
@@ -231,7 +232,10 @@ def create_app(
         return FileResponse(
             local_path,
             media_type=mime_type,
-            headers={"Content-Disposition": disposition},
+            headers={
+                "Content-Disposition": disposition,
+                "Cache-Control": "private, max-age=86400",
+            },
         )
 
     @app.delete("/api/media/{message_id}/{source_message_id}")
