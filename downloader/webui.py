@@ -60,7 +60,7 @@ def create_app(
     trigger_retry=None,
     is_telegram_connected=None,
 ):
-    app = FastAPI(title="Telegram Auto Save Media WebUI", docs_url="/api/docs")
+    app = FastAPI(title="telegram-scooper WebUI", docs_url="/api/docs")
 
     if _STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
