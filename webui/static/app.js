@@ -19,6 +19,8 @@ const state = {
   hasMore: false,
   stats: null,
   lightboxItem: null,
+  lastRevision: null,
+  pendingAutoRefresh: false,
 };
 
 const els = {
@@ -26,7 +28,10 @@ const els = {
   btnOpenSidebar: document.getElementById("btn-open-sidebar"),
   btnCloseSidebar: document.getElementById("btn-close-sidebar"),
   badgeStorage: document.getElementById("badge-storage"),
+  badgeStorageIcon: document.getElementById("badge-storage-icon"),
+  badgeStorageLabel: document.getElementById("badge-storage-label"),
   badgeTg: document.getElementById("badge-tg"),
+  badgeTgLabel: document.getElementById("badge-tg-label"),
   searchInput: document.getElementById("search-input"),
   statusFilters: document.getElementById("status-filters"),
   storageFilters: document.getElementById("storage-filters"),
@@ -38,6 +43,7 @@ const els = {
   btnOrder: document.getElementById("btn-order"),
   btnRefresh: document.getElementById("btn-refresh"),
   progressPanel: document.getElementById("progress-bar-panel"),
+  timeline: document.getElementById("timeline"),
   timelineContent: document.getElementById("timeline-content"),
   timelineEmpty: document.getElementById("timeline-empty"),
   loadMoreWrap: document.getElementById("load-more-wrap"),
@@ -144,20 +150,22 @@ async function loadStats() {
   document.getElementById("cnt-failed").textContent = stats.status_counts.failed || 0;
 
   if (stats.rclone_enabled) {
-    els.badgeStorage.textContent = `rclone: ${stats.rclone_remote}`;
-    els.badgeStorage.className = "pill pill-accent";
+    els.badgeStorageIcon.innerHTML = icon("cloud", 12);
+    els.badgeStorageLabel.textContent = `保存先: ${stats.rclone_remote}`;
+    els.badgeStorage.title = `rclone: ${stats.rclone_remote}`;
   } else {
-    els.badgeStorage.textContent = "local";
-    els.badgeStorage.className = "pill pill-muted";
+    els.badgeStorageIcon.innerHTML = icon("hardDrive", 12);
+    els.badgeStorageLabel.textContent = "保存先: local";
+    els.badgeStorage.title = "保存先: local";
   }
 
   if (stats.telegram_connected) {
-    els.badgeTg.textContent = "Telegram 接続中";
-    els.badgeTg.className = "pill pill-success";
+    els.badgeTgLabel.textContent = "Telegram 接続中";
+    els.badgeTg.className = "status-inline status-success";
     els.btnScan.disabled = false;
   } else {
-    els.badgeTg.textContent = "WebUI プレビュー";
-    els.badgeTg.className = "pill pill-warning";
+    els.badgeTgLabel.textContent = "WebUI プレビュー";
+    els.badgeTg.className = "status-inline status-warning";
     els.btnScan.disabled = true;
   }
 
@@ -283,20 +291,20 @@ async function loadMessages(reset = false) {
   updateHeaderMeta();
 }
 
-function statusPillHtml(status) {
+function statusBadgeHtml(status) {
   if (status === "done" || status === "success") {
-    return `<span class="pill pill-success">${icon("checkCircle2", 11)}完了</span>`;
+    return `<span class="icon-badge icon-badge-success" title="完了" aria-label="完了">${icon("checkCircle2", 12)}</span>`;
   }
   if (status === "downloaded") {
-    return `<span class="pill pill-warning">${icon("clock", 11)}転送待ち</span>`;
+    return `<span class="icon-badge icon-badge-warning" title="転送待ち" aria-label="転送待ち">${icon("clock", 12)}</span>`;
   }
   if (status === "pending") {
-    return `<span class="pill pill-warning">${icon("clock", 11)}処理中</span>`;
+    return `<span class="icon-badge icon-badge-warning" title="処理中" aria-label="処理中">${icon("clock", 12)}</span>`;
   }
   if (status === "failed") {
-    return `<span class="pill pill-danger">${icon("alertCircle", 11)}失敗</span>`;
+    return `<span class="icon-badge icon-badge-danger" title="失敗" aria-label="失敗">${icon("alertCircle", 12)}</span>`;
   }
-  return `<span class="pill pill-muted">${status}</span>`;
+  return `<span class="icon-badge icon-badge-muted" title="${status}" aria-label="${status}">${icon("fileText", 12)}</span>`;
 }
 
 function renderTimeline() {
@@ -502,13 +510,15 @@ function renderBubble(group) {
 
       const rowLeft = document.createElement("div");
       rowLeft.className = "file-row-left";
-      rowLeft.innerHTML = statusPillHtml(item.status);
+      rowLeft.innerHTML = statusBadgeHtml(item.status);
 
-      const storagePill = document.createElement("span");
-      storagePill.className = `pill ${item.storage_type === "rclone" ? "pill-accent" : "pill-muted"}`;
-      const storageIcon = item.storage_type === "rclone" ? icon("cloud", 11) : icon("hardDrive", 11);
-      storagePill.innerHTML = `${storageIcon}${item.storage_type || "local"}`;
-      rowLeft.appendChild(storagePill);
+      const storageType = item.storage_type || "local";
+      const storageBadge = document.createElement("span");
+      storageBadge.className = "icon-badge icon-badge-muted";
+      storageBadge.title = storageType;
+      storageBadge.setAttribute("aria-label", storageType);
+      storageBadge.innerHTML = storageType === "rclone" ? icon("cloud", 12) : icon("hardDrive", 12);
+      rowLeft.appendChild(storageBadge);
 
       const fname = document.createElement("span");
       fname.className = "file-name-code";
@@ -667,6 +677,7 @@ function closeLightbox() {
   els.lightbox.classList.add("hidden");
   els.lbStage.innerHTML = "";
   state.lightboxItem = null;
+  flushPendingAutoRefresh();
 }
 
 async function handleDeleteMedia(item) {
@@ -758,6 +769,58 @@ function renderProgress(transfers) {
   }
 }
 
+let autoRefreshTimer = null;
+let isRefreshing = false;
+
+function isMediaPlaying() {
+  const mediaEls = document.querySelectorAll("video, audio");
+  for (const el of mediaEls) {
+    if (!el.paused && !el.ended) return true;
+  }
+  return false;
+}
+
+function isLightboxOpen() {
+  return !els.lightbox.classList.contains("hidden");
+}
+
+function isUserScrolledDown() {
+  return els.timeline ? els.timeline.scrollTop > 160 : false;
+}
+
+function setPendingUpdateIndicator(pending) {
+  state.pendingAutoRefresh = pending;
+  els.btnRefresh.classList.toggle("has-update", pending);
+  els.btnRefresh.title = pending ? "新しい更新があります（クリックで反映）" : "再読み込み";
+}
+
+function canAutoRefreshTimelineNow() {
+  return !document.hidden && !isMediaPlaying() && !isLightboxOpen() && !isUserScrolledDown();
+}
+
+function scheduleAutoRefresh() {
+  clearTimeout(autoRefreshTimer);
+  autoRefreshTimer = setTimeout(async () => {
+    if (document.hidden) {
+      setPendingUpdateIndicator(true);
+      return;
+    }
+    if (canAutoRefreshTimelineNow()) {
+      await refreshAll();
+    } else {
+      setPendingUpdateIndicator(true);
+      loadStats().catch(() => {});
+    }
+  }, 400);
+}
+
+function flushPendingAutoRefresh() {
+  if (!state.pendingAutoRefresh) return;
+  if (canAutoRefreshTimelineNow()) {
+    refreshAll().catch(() => {});
+  }
+}
+
 function connectSSE() {
   const es = new EventSource("/api/events");
   es.addEventListener("progress", (ev) => {
@@ -768,6 +831,29 @@ function connectSSE() {
       // ignore malformed events
     }
   });
+  es.addEventListener("state", (ev) => {
+    try {
+      const data = JSON.parse(ev.data);
+      const rev = data.revision ?? null;
+      if (state.lastRevision !== null && rev !== state.lastRevision) {
+        scheduleAutoRefresh();
+      }
+      state.lastRevision = rev;
+    } catch {
+      // ignore malformed events
+    }
+  });
+  es.addEventListener("update", (ev) => {
+    try {
+      const data = JSON.parse(ev.data);
+      if (data.revision !== undefined) {
+        state.lastRevision = data.revision;
+      }
+    } catch {
+      // ignore malformed events
+    }
+    scheduleAutoRefresh();
+  });
 }
 
 function closeMobileSidebar() {
@@ -775,7 +861,14 @@ function closeMobileSidebar() {
 }
 
 async function refreshAll() {
-  await Promise.all([loadStats(), loadMessages(true)]);
+  if (isRefreshing) return;
+  isRefreshing = true;
+  setPendingUpdateIndicator(false);
+  try {
+    await Promise.all([loadStats(), loadMessages(true)]);
+  } finally {
+    isRefreshing = false;
+  }
 }
 
 // Event Listeners
@@ -832,6 +925,16 @@ document.addEventListener("keydown", (e) => {
     closeLightbox();
   }
 });
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) flushPendingAutoRefresh();
+});
+document.addEventListener("pause", flushPendingAutoRefresh, true);
+document.addEventListener("ended", flushPendingAutoRefresh, true);
+els.timeline.addEventListener("scroll", () => {
+  if (state.pendingAutoRefresh && els.timeline.scrollTop <= 80) {
+    flushPendingAutoRefresh();
+  }
+}, { passive: true });
 
 // Boot
 hydrateStaticIcons();

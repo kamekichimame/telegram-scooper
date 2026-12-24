@@ -308,6 +308,28 @@ class TestDatabaseAndSync(unittest.TestCase):
         finally:
             db.close()
 
+    def test_database_revision_tracks_local_and_external_writes(self):
+        db1 = Database(chat_id="me", state_dir=self.state_dir)
+        db2 = Database(chat_id="me", state_dir=self.state_dir)
+        db1.connect()
+        db2.connect()
+        try:
+            rev0 = db1.get_revision()
+            self.assertEqual(db1.get_revision(), rev0)
+
+            # In-process write bumps revision
+            db1.upsert_seen(FakeMsg(701, text="hello"), "media")
+            rev1 = db1.get_revision()
+            self.assertNotEqual(rev1, rev0)
+
+            # External connection write bumps PRAGMA data_version on db1
+            db2.upsert_seen(FakeMsg(702, text="from-other-conn"), "media")
+            rev2 = db1.get_revision()
+            self.assertNotEqual(rev2, rev1)
+        finally:
+            db2.close()
+            db1.close()
+
 
 if __name__ == "__main__":
     unittest.main()

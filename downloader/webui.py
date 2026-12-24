@@ -265,16 +265,42 @@ def create_app(
     @app.get("/api/events")
     async def events(request: Request):
         async def _stream():
-            last_payload = None
+            last_progress = None
+            last_state_token = None
             idle_ticks = 0
             while True:
                 if await request.is_disconnected():
                     break
+                sent_any = False
+
                 snapshot = get_progress_snapshot()
-                payload = json.dumps({"transfers": snapshot}, ensure_ascii=False)
-                if payload != last_payload or snapshot:
-                    yield f"event: progress\ndata: {payload}\n\n"
-                    last_payload = payload
+                progress_payload = json.dumps({"transfers": snapshot}, ensure_ascii=False)
+                if progress_payload != last_progress or snapshot:
+                    yield f"event: progress\ndata: {progress_payload}\n\n"
+                    last_progress = progress_payload
+                    sent_any = True
+
+                tg_connected = bool(is_telegram_connected() if is_telegram_connected else False)
+                db_rev = db.get_revision() if hasattr(db, "get_revision") else ""
+                state_token = (db_rev, tg_connected)
+                if last_state_token is None:
+                    last_state_token = state_token
+                    init_payload = json.dumps(
+                        {"revision": db_rev, "telegram_connected": tg_connected},
+                        ensure_ascii=False,
+                    )
+                    yield f"event: state\ndata: {init_payload}\n\n"
+                    sent_any = True
+                elif state_token != last_state_token:
+                    last_state_token = state_token
+                    update_payload = json.dumps(
+                        {"revision": db_rev, "telegram_connected": tg_connected},
+                        ensure_ascii=False,
+                    )
+                    yield f"event: update\ndata: {update_payload}\n\n"
+                    sent_any = True
+
+                if sent_any:
                     idle_ticks = 0
                 else:
                     idle_ticks += 1

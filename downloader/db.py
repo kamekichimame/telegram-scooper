@@ -114,6 +114,18 @@ class Database:
         self.chat_id = str(chat_id)
         self.path = Path(state_dir) / 'state.db'
         self.conn = None
+        self._change_seq = 0
+
+    def _bump_revision(self):
+        self._change_seq += 1
+
+    def get_revision(self):
+        """Lightweight revision token that changes on both in-process and external DB writes."""
+        if self.conn is None:
+            return f"0:{self._change_seq}"
+        row = self.conn.execute("PRAGMA data_version").fetchone()
+        data_version = row[0] if row else 0
+        return f"{data_version}:{self._change_seq}"
 
     # --- lifecycle ----------------------------------------------------
     def connect(self):
@@ -309,6 +321,7 @@ class Database:
             ),
         )
         self.conn.commit()
+        self._bump_revision()
 
     def update_message_meta(self, message_id, forward_from=None, source_link=None):
         if forward_from is None and source_link is None:
@@ -321,6 +334,7 @@ class Database:
             (forward_from, source_link, self.chat_id, message_id),
         )
         self.conn.commit()
+        self._bump_revision()
 
     def mark_status(self, message_id, status):
         self.conn.execute(
@@ -328,6 +342,7 @@ class Database:
             (status, self.chat_id, message_id),
         )
         self.conn.commit()
+        self._bump_revision()
 
     def mark_notified(self, message_id, column):
         if column not in ("notified_first_failure", "notified_final_failure"):
@@ -396,6 +411,7 @@ class Database:
                 "WHERE chat_id = ? AND message_id = ?",
                 (status, now_iso, last_error, last_error, now_iso, self.chat_id, message_id),
             )
+        self._bump_revision()
 
     def request_retry(self, message_id, now=None):
         """Resets a failed/pending message so it can be retried immediately."""
@@ -407,6 +423,8 @@ class Database:
                 "WHERE chat_id = ? AND message_id = ? AND status IN (?, ?)",
                 (STATUS_PENDING, now_iso, self.chat_id, message_id, STATUS_FAILED, STATUS_PENDING),
             )
+        if cursor.rowcount > 0:
+            self._bump_revision()
         return cursor.rowcount > 0
 
     def prune(self, now=None):
@@ -420,6 +438,7 @@ class Database:
                 (self.chat_id, cutoff),
             )
         if cursor.rowcount:
+            self._bump_revision()
             logger.info(f"Pruned {cursor.rowcount} state row(s) older than {cutoff}")
         return cursor.rowcount
 
@@ -457,6 +476,7 @@ class Database:
                     (self.chat_id, message_id),
                 )
                 parent_deleted = cur.rowcount > 0
+        self._bump_revision()
         return existing, parent_deleted
 
     def list_synced_media_items(self, storage_type, older_than_iso):
@@ -507,6 +527,8 @@ class Database:
                         (self.chat_id, message_id),
                     )
                     deleted_messages += cur.rowcount
+        if deleted_items > 0 or deleted_messages > 0:
+            self._bump_revision()
         return deleted_items, deleted_messages
 
     def list_messages(

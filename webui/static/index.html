@@ -15,9 +15,11 @@
           <div class="brand-icon" data-icon="send" data-icon-size="18" aria-hidden="true"></div>
           <div class="brand-text">
             <h1>Saved Media</h1>
-            <div class="brand-badges">
-              <span id="badge-storage" class="pill pill-muted">local</span>
-              <span id="badge-tg" class="pill pill-muted">offline</span>
+            <div class="brand-status">
+              <span id="badge-tg" class="status-inline status-muted">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span id="badge-tg-label">offline</span>
+              </span>
             </div>
           </div>
         </div>
@@ -60,12 +62,18 @@
       </div>
 
       <div class="sidebar-footer">
-        <button id="btn-scan" class="action-btn" title="監視チャットを今すぐスキャン">
-          <span data-icon="refreshCw" data-icon-size="14"></span> スキャン
-        </button>
-        <button id="btn-sync" class="action-btn" title="リモート/ローカルの実ファイルとDBを同期">
-          <span data-icon="arrowLeftRight" data-icon-size="14"></span> ストレージ同期
-        </button>
+        <div id="badge-storage" class="sidebar-storage-meta" title="保存先: local">
+          <span id="badge-storage-icon" data-icon="hardDrive" data-icon-size="12" aria-hidden="true"></span>
+          <span id="badge-storage-label" class="sidebar-storage-text">保存先: local</span>
+        </div>
+        <div class="sidebar-footer-actions">
+          <button id="btn-scan" class="action-btn" title="監視チャットを今すぐスキャン">
+            <span data-icon="refreshCw" data-icon-size="14"></span> スキャン
+          </button>
+          <button id="btn-sync" class="action-btn" title="リモート/ローカルの実ファイルとDBを同期">
+            <span data-icon="arrowLeftRight" data-icon-size="14"></span> ストレージ同期
+          </button>
+        </div>
       </div>
     </aside>
 
