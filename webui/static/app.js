@@ -265,11 +265,6 @@ function groupForDisplay(messages) {
 }
 
 async function loadMessages(reset = false) {
-  if (reset) {
-    state.messages = [];
-    els.timelineContent.innerHTML = "";
-  }
-
   const params = new URLSearchParams({
     limit: "50",
     order: state.order,
@@ -284,7 +279,16 @@ async function loadMessages(reset = false) {
   }
 
   const data = await apiFetch(`/api/messages?${params.toString()}`);
-  state.messages.push(...data.messages);
+  if (reset) {
+    state.messages = data.messages;
+  } else {
+    const existingIds = new Set(state.messages.map((m) => m.message_id));
+    for (const msg of data.messages) {
+      if (!existingIds.has(msg.message_id)) {
+        state.messages.push(msg);
+      }
+    }
+  }
   state.hasMore = data.count >= 50;
 
   renderTimeline();
@@ -307,11 +311,38 @@ function statusBadgeHtml(status) {
   return `<span class="icon-badge icon-badge-muted" title="${status}" aria-label="${status}">${icon("fileText", 12)}</span>`;
 }
 
+function groupSignature(group) {
+  return JSON.stringify({
+    messages: group.messages.map((m) => [
+      m.message_id,
+      m.status,
+      m.last_error || "",
+      m.forward_from || "",
+      m.source_link || "",
+      m.text || "",
+      m.text_entities || "",
+      m.message_date || "",
+      m.kind || "",
+    ]),
+    items: group.items.map((it) => [
+      it.message_id,
+      it.source_message_id,
+      it.status,
+      it.file_name || "",
+      it.file_size || 0,
+      it.storage_type || "",
+      it.mime_type || "",
+      it.source_text || "",
+      it.source_entities || "",
+    ]),
+  });
+}
+
 function renderTimeline() {
-  els.timelineContent.innerHTML = "";
   const groups = groupForDisplay(state.messages);
 
   if (groups.length === 0) {
+    els.timelineContent.innerHTML = "";
     els.timelineEmpty.classList.remove("hidden");
     els.loadMoreWrap.classList.add("hidden");
     return;
@@ -320,17 +351,58 @@ function renderTimeline() {
   els.timelineEmpty.classList.add("hidden");
   els.loadMoreWrap.classList.toggle("hidden", !state.hasMore);
 
+  // Index existing DOM nodes by key so unchanged bubbles (and their loaded media) stay mounted
+  const existingNodes = new Map();
+  for (const child of Array.from(els.timelineContent.children)) {
+    const key = child.dataset.nodeKey;
+    if (key) existingNodes.set(key, child);
+  }
+
+  const desiredNodes = [];
+  const desiredNodeSet = new Set();
   let lastDateLabel = null;
+
   for (const g of groups) {
     const dateLabel = formatDateHeading(g.primary.message_date);
     if (dateLabel && dateLabel !== lastDateLabel) {
-      const divider = document.createElement("div");
-      divider.className = "date-divider";
-      divider.textContent = dateLabel;
-      els.timelineContent.appendChild(divider);
+      const dateKey = `date:${dateLabel}`;
+      let divider = existingNodes.get(dateKey);
+      if (!divider || desiredNodeSet.has(divider)) {
+        divider = document.createElement("div");
+        divider.className = "date-divider";
+        divider.dataset.nodeKey = dateKey;
+        divider.textContent = dateLabel;
+      }
+      desiredNodes.push(divider);
+      desiredNodeSet.add(divider);
       lastDateLabel = dateLabel;
     }
-    els.timelineContent.appendChild(renderBubble(g));
+
+    const sig = groupSignature(g);
+    let bubble = existingNodes.get(g.key);
+    if (!bubble || bubble.dataset.sig !== sig) {
+      bubble = renderBubble(g);
+      bubble.dataset.nodeKey = g.key;
+      bubble.dataset.sig = sig;
+    }
+    desiredNodes.push(bubble);
+    desiredNodeSet.add(bubble);
+  }
+
+  // Remove stale or replaced nodes first
+  for (const child of Array.from(els.timelineContent.children)) {
+    if (!desiredNodeSet.has(child)) {
+      child.remove();
+    }
+  }
+
+  // Reconcile order in-place without moving nodes that are already in position
+  for (let i = 0; i < desiredNodes.length; i++) {
+    const target = desiredNodes[i];
+    const current = els.timelineContent.children[i];
+    if (current !== target) {
+      els.timelineContent.insertBefore(target, current || null);
+    }
   }
 }
 
