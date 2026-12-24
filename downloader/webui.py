@@ -1,14 +1,16 @@
 import asyncio
+import hashlib
 import json
 import logging
 import mimetypes
 import os
+import re
 from pathlib import Path
 from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from config import (
@@ -25,6 +27,30 @@ logger = logging.getLogger("downloader.webui")
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _STATIC_DIR = _REPO_ROOT / "webui" / "static"
+_STATIC_ASSET_RE = re.compile(r'((?:href|src)=["\'])(/static/[^"\'?]+\.(?:css|js))(["\'])')
+
+
+def _compute_static_version(static_dir=_STATIC_DIR):
+    """Computes a short content hash across all static CSS/JS assets for cache busting."""
+    h = hashlib.sha256()
+    if static_dir.is_dir():
+        for path in sorted(static_dir.iterdir()):
+            if path.is_file() and path.suffix in (".css", ".js"):
+                h.update(path.name.encode("utf-8"))
+                h.update(b"\0")
+                h.update(path.read_bytes())
+                h.update(b"\0")
+    return h.hexdigest()[:10]
+
+
+def _render_index_html(static_dir=_STATIC_DIR):
+    """Reads index.html and appends a content-hash query string to /static/*.css and *.js."""
+    index_path = static_dir / "index.html"
+    if not index_path.is_file():
+        return None
+    version = _compute_static_version(static_dir)
+    raw = index_path.read_text(encoding="utf-8")
+    return _STATIC_ASSET_RE.sub(rf"\1\2?v={version}\3", raw)
 
 
 def _safe_local_path(download_dir, rel_path):
@@ -65,12 +91,19 @@ def create_app(
     if _STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
+    @app.middleware("http")
+    async def static_cache_control(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
     @app.get("/")
     async def index():
-        index_path = _STATIC_DIR / "index.html"
-        if not index_path.is_file():
+        html = _render_index_html(_STATIC_DIR)
+        if html is None:
             raise HTTPException(status_code=404, detail="WebUI static files not found")
-        return FileResponse(str(index_path))
+        return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/health")
     async def health():
