@@ -60,4 +60,4 @@ WEBUI_PORT = int(os.getenv('WEBUI_PORT', '8080'))
 WEBUI_ONLY = os.getenv('WEBUI_ONLY', 'false').lower() == 'true'
 
 PROGRESS_LOG_INTERVAL = 60
-SYSTEM_NAME = "ADM System"
+MESSAGE_PREFIX = os.getenv('MESSAGE_PREFIX', 'System').strip()

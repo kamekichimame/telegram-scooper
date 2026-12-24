@@ -1,9 +1,46 @@
+# telegram-scooper
+
 特定のチャット(`CHAT_ID`)に届いたメディアを自動でダウンロードして保存するサーバー。
 rclone（`rclone crypt` 暗号化対応）によるクラウドストレージ保存、Telethon リジューム・再試行、Telegram 風 WebUI を内蔵しています。
 
-初回起動(認証コード取得)
+## Docker Compose での実行例
+
+`.env.template` を参考に `.env` を作成し、以下のような `compose.yaml` を用意します。
+
+```yaml
+services:
+  telegram-scooper:
+    image: ghcr.io/kamekichimame/telegram-scooper:latest
+    container_name: telegram-scooper
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./.env:/app/.env
+      - ./downloads:/app/downloads
+      - ./staging:/app/staging
+      - ./rclone:/app/rclone
+      - ./session:/app/session
+      - ./state:/app/state
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  default:
+    enable_ipv6: true
+```
+
+初回起動（認証コード取得）:
 ```bash
-docker compose run --rm telegram-auto-save-media python3 downloader/main.py
+docker compose run --rm telegram-scooper
+```
+
+認証完了後、バックグラウンドで起動:
+```bash
+docker compose up -d
 ```
 
 ## 動作
@@ -53,6 +90,7 @@ docker compose run --rm telegram-auto-save-media python3 downloader/main.py
 | `DOWNLOAD_MAX_RETRIES` | `3` | 1回の処理内での短期リトライ回数 |
 | `DOWNLOAD_RETRY_BASE_DELAY` | `5` | 短期リトライの基本待機秒数（指数バックオフ） |
 | `FILENAME_ID_PAD` | `9` | ファイル名の message_id ゼロ埋め桁数（`0` で無効） |
+| `MESSAGE_PREFIX` | `System` | 通知メッセージ先頭のプレフィックス（空で無効） |
 | `RCLONE_REMOTE` | `""` | 保存先 rclone リモート（例: `gdrive-crypt:tg`、空でローカル保存） |
 | `RCLONE_CONFIG` | `<DATA_DIR>/rclone/rclone.conf` | `rclone.conf` のパス |
 | `RCLONE_TRANSFERS` | `2` | rclone 同時転送数 |

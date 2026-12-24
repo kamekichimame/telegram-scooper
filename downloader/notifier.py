@@ -1,5 +1,5 @@
 import logging
-from config import SYSTEM_NAME, CHAT_ID
+from config import MESSAGE_PREFIX, CHAT_ID
 from forward_info import get_source_link
 
 logger = logging.getLogger("downloader")
@@ -8,6 +8,8 @@ logger = logging.getLogger("downloader")
 def _code_block(title, lines):
     return f"\n```{title}\n" + "\n".join(lines) + "\n```"
 
+def _with_prefix(body):
+    return f"[{MESSAGE_PREFIX}]\n{body}" if MESSAGE_PREFIX else body
 
 async def send_completion_notification(client, completed, skipped, failed, total_media,
                                        first_msg=None, original_url=None, retry_note=None):
@@ -30,9 +32,7 @@ async def send_completion_notification(client, completed, skipped, failed, total
     else:
         process_result = f"Download failed ({num_failed}/{total_media})"
         emoji = "❌"
-
-    notify_text = f"[{SYSTEM_NAME}]\n{emoji} {process_result}"
-
+    notify_text = _with_prefix(f"{emoji} {process_result}")
     if completed:
         notify_text += _code_block("Completed", completed)
 
@@ -62,8 +62,7 @@ async def send_final_failure_notification(client, failed, total_media, first_msg
     """
     Sent once when a message is given up on after the retry period.
     """
-    notify_text = f"[{SYSTEM_NAME}]\n🛑 Retry gave up ({len(failed)}/{total_media})"
-
+    notify_text = _with_prefix(f"🛑 Retry gave up ({len(failed)}/{total_media})")
     if failed:
         notify_text += _code_block("Failed", failed)
 
