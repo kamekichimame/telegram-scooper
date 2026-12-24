@@ -352,7 +352,9 @@ class TestDatabaseAndSync(unittest.TestCase):
         static_dir.mkdir(parents=True, exist_ok=True)
         (static_dir / "styles.css").write_text("body { color: #fff; }", encoding="utf-8")
         (static_dir / "app.js").write_text("console.log('v1');", encoding="utf-8")
+        (static_dir / "favicon.svg").write_text("<svg></svg>", encoding="utf-8")
         (static_dir / "index.html").write_text(
+            '<link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />'
             '<link rel="stylesheet" href="/static/styles.css" />'
             '<script type="module" src="/static/app.js"></script>',
             encoding="utf-8",
@@ -360,6 +362,7 @@ class TestDatabaseAndSync(unittest.TestCase):
 
         ver1 = _compute_static_version(static_dir)
         html1 = _render_index_html(static_dir)
+        self.assertIn(f'href="/static/favicon.svg?v={ver1}"', html1)
         self.assertIn(f'href="/static/styles.css?v={ver1}"', html1)
         self.assertIn(f'src="/static/app.js?v={ver1}"', html1)
 

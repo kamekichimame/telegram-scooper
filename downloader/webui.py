@@ -27,15 +27,15 @@ logger = logging.getLogger("downloader.webui")
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _STATIC_DIR = _REPO_ROOT / "webui" / "static"
-_STATIC_ASSET_RE = re.compile(r'((?:href|src)=["\'])(/static/[^"\'?]+\.(?:css|js))(["\'])')
+_STATIC_ASSET_RE = re.compile(r'((?:href|src)=["\'])(/static/[^"\'?]+\.(?:css|js|svg))(["\'])')
 
 
 def _compute_static_version(static_dir=_STATIC_DIR):
-    """Computes a short content hash across all static CSS/JS assets for cache busting."""
+    """Computes a short content hash across all static CSS/JS/SVG assets for cache busting."""
     h = hashlib.sha256()
     if static_dir.is_dir():
         for path in sorted(static_dir.iterdir()):
-            if path.is_file() and path.suffix in (".css", ".js"):
+            if path.is_file() and path.suffix in (".css", ".js", ".svg"):
                 h.update(path.name.encode("utf-8"))
                 h.update(b"\0")
                 h.update(path.read_bytes())
@@ -104,6 +104,17 @@ def create_app(
         if html is None:
             raise HTTPException(status_code=404, detail="WebUI static files not found")
         return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon():
+        favicon_path = _STATIC_DIR / "favicon.svg"
+        if not favicon_path.is_file():
+            raise HTTPException(status_code=404, detail="Favicon not found")
+        return FileResponse(
+            str(favicon_path),
+            media_type="image/svg+xml",
+            headers={"Cache-Control": "no-cache"},
+        )
 
     @app.get("/api/health")
     async def health():
