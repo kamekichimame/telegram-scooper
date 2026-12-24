@@ -330,6 +330,45 @@ class TestDatabaseAndSync(unittest.TestCase):
             db2.close()
             db1.close()
 
+    def test_webui_static_cache_busting(self):
+        # Stub FastAPI/httpx if not installed in minimal host Python
+        for mod_name in ("httpx", "fastapi", "fastapi.responses", "fastapi.staticfiles"):
+            if mod_name not in sys.modules:
+                sys.modules[mod_name] = SimpleNamespace(
+                    FastAPI=object,
+                    HTTPException=Exception,
+                    Query=lambda *a, **kw: None,
+                    Request=object,
+                    FileResponse=object,
+                    HTMLResponse=object,
+                    JSONResponse=object,
+                    StreamingResponse=object,
+                    StaticFiles=object,
+                )
+
+        from webui import _compute_static_version, _render_index_html
+
+        static_dir = Path(self.tmp.name) / "static"
+        static_dir.mkdir(parents=True, exist_ok=True)
+        (static_dir / "styles.css").write_text("body { color: #fff; }", encoding="utf-8")
+        (static_dir / "app.js").write_text("console.log('v1');", encoding="utf-8")
+        (static_dir / "index.html").write_text(
+            '<link rel="stylesheet" href="/static/styles.css" />'
+            '<script type="module" src="/static/app.js"></script>',
+            encoding="utf-8",
+        )
+
+        ver1 = _compute_static_version(static_dir)
+        html1 = _render_index_html(static_dir)
+        self.assertIn(f'href="/static/styles.css?v={ver1}"', html1)
+        self.assertIn(f'src="/static/app.js?v={ver1}"', html1)
+
+        (static_dir / "styles.css").write_text("body { color: #000; }", encoding="utf-8")
+        ver2 = _compute_static_version(static_dir)
+        self.assertNotEqual(ver1, ver2)
+        html2 = _render_index_html(static_dir)
+        self.assertIn(f'href="/static/styles.css?v={ver2}"', html2)
+
 
 if __name__ == "__main__":
     unittest.main()
