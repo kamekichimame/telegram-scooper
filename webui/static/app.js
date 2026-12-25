@@ -109,6 +109,44 @@ function mediaUrl(messageId, sourceMessageId, download = false) {
   return download ? `${base}?download=1` : base;
 }
 
+function videoPreviewUrl(url) {
+  return url.includes("#") ? url : `${url}#t=0.001`;
+}
+
+function loadVideoPreview(video) {
+  const pendingSrc = video.dataset.src;
+  if (!pendingSrc) return;
+  delete video.dataset.src;
+  delete video.dataset.observing;
+  video.preload = "metadata";
+  video.src = pendingSrc;
+}
+
+const videoPreviewObserver =
+  typeof IntersectionObserver !== "undefined"
+    ? new IntersectionObserver(
+        (entries, observer) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            loadVideoPreview(entry.target);
+            observer.unobserve(entry.target);
+          }
+        },
+        { root: els.timeline, rootMargin: "300px 0px" }
+      )
+    : null;
+
+function observeVideoPreview(video) {
+  if (!video.dataset.src) return;
+  if (videoPreviewObserver) {
+    if (video.dataset.observing) return;
+    video.dataset.observing = "1";
+    videoPreviewObserver.observe(video);
+  } else {
+    loadVideoPreview(video);
+  }
+}
+
 function showToast(message, type = "info", action = null) {
   const el = document.createElement("div");
   el.className = `toast ${type}`;
@@ -392,6 +430,9 @@ function renderTimeline() {
   // Remove stale or replaced nodes first
   for (const child of Array.from(els.timelineContent.children)) {
     if (!desiredNodeSet.has(child)) {
+      if (videoPreviewObserver) {
+        child.querySelectorAll("video[data-observing]").forEach((v) => videoPreviewObserver.unobserve(v));
+      }
       child.remove();
     }
   }
@@ -403,6 +444,11 @@ function renderTimeline() {
     if (current !== target) {
       els.timelineContent.insertBefore(target, current || null);
     }
+  }
+
+  // Observe newly mounted video elements after they are attached to the timeline DOM
+  for (const video of els.timelineContent.querySelectorAll("video[data-src]")) {
+    observeVideoPreview(video);
   }
 }
 
@@ -486,9 +532,11 @@ function renderBubble(group) {
         card.appendChild(img);
       } else if (kind === "video") {
         const video = document.createElement("video");
-        video.src = url;
         video.controls = true;
-        video.preload = "metadata";
+        video.playsInline = true;
+        video.setAttribute("playsinline", "");
+        video.preload = "none";
+        video.dataset.src = videoPreviewUrl(url);
         card.appendChild(video);
       } else if (kind === "audio") {
         const audio = document.createElement("audio");
@@ -703,6 +751,8 @@ function openLightbox(item, group) {
     video.src = url;
     video.controls = true;
     video.autoplay = true;
+    video.playsInline = true;
+    video.setAttribute("playsinline", "");
     els.lbStage.appendChild(video);
   } else if (kind === "audio") {
     const audio = document.createElement("audio");
